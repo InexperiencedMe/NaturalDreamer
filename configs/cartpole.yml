@@ -1,0 +1,94 @@
+environmentName: cartpole-swingup
+runName: CartpoleSwingup-Present-1
+seed: 0
+
+gradientSteps: 100_000
+replayRatio: 64
+saveMetrics: True # Saves metrics at replayRatio interval
+saveCheckpoints: True
+checkpointInterval: 2000
+resume: False
+checkpointToLoad: 50k
+
+episodesBeforeStart: 5
+numInteractionEpisodes: 1
+numEvaluationEpisodes: 5
+
+dreamer:
+    batchSize: 16
+    batchLength: 64
+    imaginationHorizon: 15
+
+    recurrentSize: 256
+    latentLength: 8
+    latentClasses: 8
+    encodedObsSize: 64
+
+    useContinuationPrediction: False
+    actorLR: 0.00004
+    criticLR: 0.0001
+    worldModelLR: 0.0002
+    gradientNormType: 2
+    gradientClip: 100
+
+    discount: 0.997
+    lambda_: 0.95
+    freeNats: 1
+    betaPrior: 1.0
+    betaPosterior: 0.1
+    entropyScale: 0.0003
+
+    buffer:
+        capacity: 50_000
+
+    encoder:
+        hiddenSize: 64
+        numLayers: 2
+        activation: Tanh
+
+    decoder:
+        hiddenSize: 64
+        numLayers: 2
+        activation: Tanh
+
+    recurrentModel:
+        hiddenSize: 200
+        activation: Tanh
+
+    priorNet:
+        hiddenSize: 200
+        numLayers: 2
+        activation: Tanh
+        uniformMix: 0.01
+
+    posteriorNet:
+        hiddenSize: 200
+        numLayers: 2
+        activation: Tanh
+        uniformMix: 0.01
+
+    reward:
+        hiddenSize: 400
+        numLayers: 2
+        activation: Tanh
+
+    continuation:
+        hiddenSize: 400
+        numLayers: 3
+        activation: Tanh
+
+    actor:
+        hiddenSize: 400
+        numLayers: 2
+        activation: Tanh
+
+    critic:
+        hiddenSize: 400
+        numLayers: 3
+        activation: Tanh
+
+folderNames:
+    metricsFolder: metrics
+    plotsFolder: plots
+    checkpointsFolder: checkpoints
+    videosFolder: videos

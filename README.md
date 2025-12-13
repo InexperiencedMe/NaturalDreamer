@@ -1,60 +1,233 @@
-# Natural Dreamer is a natural.
+# README: Using the Lyapunov-Augmented NaturalDreamer Repository
 
-This is a simple and clean implementation of [DreamerV3 paper](https://arxiv.org/pdf/2301.04104), that makes it maximally easy to study the architecture and understand the training pipeline.
+This repository extends **NaturalDreamer** (a clean PyTorch DreamerV3 implementation) with additional modules for:
 
-With no fancy (complex) gear, Natural Dreamer is a natural, that's naturally beautiful.
+- Lyapunov-regularized policy learning  
+- DMControl environment support  
+- Visualization of learned dynamics, world-model predictions, and Lyapunov function landscapes  
 
-<p align="center">
-<img src="additionalMaterials/OthersVsNaturalDreamer.jpg"/>
-</p>
+This document explains **how to use every script**, **what each component does**, and **how to train, evaluate, visualize, and debug** the Lyapunov-enhanced Dreamer agent.
 
-Want to learn how it works? I made a [tutorial](https://www.youtube.com/watch?v=viXppDhx4R0) with paper, diagrams and code from this repo.
+---
 
-🚧 Warning 🚧: The repo isn't in it's final form, it's still work in progress. Core algorithm works, but I should benchmark it on many types of environments, while right now, only CarRacing-v3 env (continuous actions, image observations) is solved.
+# 1. Installation
 
+```bash
+git clone https://github.com/AbdelrahmanAbdelgwad/NaturalDreamer.git
+cd NaturalDreamer
+pip install -r requirements.txt
+```
 
-## Performance
+Install DMControl manually:
 
-Only CarRacing-v3 is solved for now.
+```bash
+pip install dm_control
+```
 
-<p align="center">
-<img src="additionalMaterials/CarRacing-v3.jpg"/>
-</p>
+---
 
-The trace shows a moving average of 10 values. This plot is also nicely cropped, since after that point the performance started slowly declining from overtraining.
+# 2. Repository Structure (Practical View)
 
-Environment steps are roughly 10x the gradient steps, so 60k gradient steps is around 600k environments steps. I mostly show gradient steps because I could greatly increase the replay ratio to minimize the environment steps. I could probably slightly increase the learning rate to learn faster as well, but oh well, I have no idea what axis to show.
+```
+├── main.py                      # Baseline NaturalDreamer training
+├── main_lyapunov.py             # Lyapunov-regularized Dreamer training
+│
+├── dreamer.py                   # Baseline Dreamer agent
+├── lyapunov/
+│   ├── dreamer_lyapunov.py      # Lyapunov-extended Dreamer agent
+│   └── networks_lyapunov.py     # Neural modules incl. LyapunovModel
+│
+├── envs.py                      # Gym + DMControl environment wrappers
+│
+├── render_dynamics.py           # Compare real env vs world-model predictions
+├── render_world_model.py        # Compare real vs imagined trajectories
+│
+├── plot_lyapunov.py             # Visualize learned Lyapunov function
+│
+├── test_checkpoints.py          # Evaluate baseline vs Lyapunov checkpoints
+├── visualize_tests.py           # Plot evaluation CSVs
+│
+├── configs/                     # YAML configuration files
+├── utils.py                     # Logging, configs, checkpoint helpers
+└── buffer.py                    # Replay buffer implementation
+```
 
-## How to use it?
+---
 
-DreamerV3 usage examples have been shown in my [tutorial](https://www.youtube.com/watch?v=viXppDhx4R0).
+# 3. Training the Agents
 
-To run the code yourself:
-1. Clone the repo
-2. Install requirements.txt
-3. Run main.py
+## 3.1 Train Baseline Dreamer (No Lyapunov)
 
-For the list of available arguments check main.py.
+```bash
+python main.py --config cartpole_lyapunov.yml
+```
 
-Note: The code is being developed on Linux, and out of the box it works on Linux. There is a chance it runs on Windows, and if not, it could work with small changes, but for now it remains untested and unsupported.
+Runs DreamerV3 with DMControl Cartpole-Swingup and saves checkpoints.
 
-## TODO
+---
 
-- TwoHot loss isn't implemented yet with rewardModel and critic. I made an attempt and wrote neat code for it, but it didn't work and I'm out of ideas on how to proceed, so that's yet to be finished. For now, rewardModel and critic use normal distribution.
-- Discrete actions. That will be easy, just a few lines of code when I'll start solving more environments.
-- Add vector observations encoder and decoder.
-- Reconstruction loss is huge (11k), messing up graphs' axis scale. But graphs are only for debugging, so it's not a priority.
-- Soft Critic cannot be neatly implemented with the current setup, without unnecessarily many net passes. I'm ignoring it for now, but maybe it will be needed one day.
-- Continue prediction is untested, so there is no guarantee that it works.
-- Remake the buffer. Buffer is currently taken from SimpleDreamer repo, but I should remake it to make it clear and clean like the rest. We don't even need to buffer the nextObservation.
+## 3.2 Train Lyapunov-Regularized Dreamer
 
+```bash
+python main_lyapunov.py --config cartpole_lyapunov.yml
+```
 
-## Acknowledgements
+Adds:
+- Lyapunov value computation V(z,h)
+- Actor penalty for increases in V
+- Lyapunov model training
+- Stability metrics logging
 
-This implementation would never came to be if not for:
+Key config fields:
+- `lyapunovLambda`
+- `lyapunovLR`
+- `equilibriumPoint`
 
-[SimpleDreamer](https://github.com/kc-ml2/SimpleDreamer) - which is the cleanest implementation of DreamerV1 I could find, which helped tremendously.
+---
 
-[SheepRL DreamerV3](https://github.com/Eclectic-Sheep/sheeprl) - which was the performant and complex DreamerV3 version, that I studied a lot for all these little performance tricks. It's complex and hard and fairly messy, but still miles ahead of original DreamerV3 code, so I could study it successfully.
+# 4. Environment Wrappers
 
-[Cameron Redovian](https://github.com/naivoder) as a person, who was working on his own DreamerV3 at the same time as I was, and his attempts somehow helped me understand the training process, especially prior and posterior nets cooperation.
+Provided in `envs.py`:
+
+- `DMControlWrapper(domain, task)`
+- `CleanGymWrapper`
+- `GymPixelsProcessingWrapper`
+
+Automatically invoked by training scripts.
+
+---
+
+# 5. Visualizing the Learned Lyapunov Function
+
+```bash
+python plot_lyapunov.py --checkpoint checkpoints/cartpole_xxx.pth                         --config cartpole_lyapunov.yml                         --output-dir plots/
+```
+
+Produces:
+- V(θ, θdot) surfaces  
+- V(x, xdot) surfaces  
+- V(x, θ) surfaces  
+- PCA-based latent-space slices  
+
+Useful for diagnosing positivity, shape, and decrease conditions.
+
+---
+
+# 6. Visualizing Dynamics
+
+## 6.1 Real vs World-Model Dynamics
+
+```bash
+python render_dynamics.py --config cartpole_lyapunov.yml                           --controller actor                           --horizon 500                           --checkpoint_suffix 100k
+```
+
+Outputs:
+- Real trajectory
+- World-model rollout under same actions
+- Per-state plots (vector obs)
+- Side-by-side video (pixel obs)
+
+---
+
+## 6.2 Real vs Imagined Trajectories
+
+```bash
+python render_world_model.py       --config cartpole_lyapunov.yml       --checkpoint checkpoints/cartpole_xxx.pth       --steps 200 --warmup 50 --output comparison.mp4
+```
+
+Outputs:
+- Real vs imagined frames side-by-side
+- Anchored imagination every N steps
+
+Useful for diagnosing world-model drift.
+
+---
+
+# 7. Evaluating Checkpoints
+
+Quick evaluation:
+
+```bash
+python test_checkpoints.py --config cartpole_lyapunov.yml --baseline 100k
+```
+
+Compare baseline vs Lyapunov:
+
+```bash
+python test_checkpoints.py --config cartpole_lyapunov.yml     --baseline 100k     --lyapunov 0.01:100k     --num-episodes 20     --test-robustness
+```
+
+Outputs:
+- Average return
+- Failure statistics
+- Smoothness metrics
+- Robustness curves
+- CSV results
+
+---
+
+# 8. Plotting Test Results
+
+```bash
+python visualize_tests.py --results-csv results.csv --plot --output-dir plots/
+```
+
+Generates:
+- Return bars  
+- Failure rates  
+- Action norms  
+- Noise curves  
+
+---
+
+# 9. Working With Checkpoints
+
+Saved under:
+
+```
+checkpoints/<env>_<runname>_<step>.pth
+```
+
+Includes:
+- Encoder/decoder
+- Recurrent, prior, posterior
+- Reward model
+- (Optional) continuation
+- Actor/critic
+- LyapunovModel (Lyapunov version)
+- Optimizer states
+
+Load manually:
+
+```python
+from lyapunov.dreamer_lyapunov import DreamerLyapunov
+agent = DreamerLyapunov(obs_shape, action_size, low, high, device, config)
+agent.loadCheckpoint("path/to/file.pth")
+```
+
+---
+
+# 10. Recommended Workflow
+
+1. Train agent  
+2. Visualize world-model (`render_dynamics.py`)  
+3. Visualize imagination (`render_world_model.py`)  
+4. Evaluate checkpoints (`test_checkpoints.py`)  
+5. Plot results (`visualize_tests.py`)  
+6. Inspect Lyapunov function shape (`plot_lyapunov.py`)  
+
+---
+
+# 11. Notes
+
+- Scripts originated during iterative development; this README documents only the functional, intended usage paths.
+- GPU recommended for all visualization tools.
+- DMControl installation required for DMControl experiments.
+
+---
+
+# 12. Contact
+
+**Abdelrahman Abdelgawad**  
+Email: aaoaa@bu.edu
+
