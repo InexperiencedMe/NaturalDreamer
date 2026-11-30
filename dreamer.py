@@ -50,16 +50,16 @@ class Dreamer:
 
 
     def worldModelTraining(self, data):
-        # Convention: r_hat(s_{t+1}) = reward of (s_t, a_t). Here fullStates[:, j] = s_{j+1} (built from a_j and o_{j+1}),
-        # so its reward/terminated targets are those of the transition (o_j, a_j), stored in buffer row j.
-        # Only true termination stops continuation; time-limit truncation is not a terminal state.
+        # Convention: r_hat(s_{t+1}) = reward of (s_t, a_t). Buffer row t holds o_t with the action a_{t-1}, reward and
+        # terminated flag of the transition that led to it, so fullStates[:, t] = s_t (built from a_{t-1} and o_t) is
+        # trained against row t directly. Only true termination stops continuation; truncation is not a terminal state.
         encodedObservations = self.encoder(data.observations.view(-1, *self.observationShape)).view(self.config.batchSize, self.config.batchLength, -1)
         previousRecurrentState  = torch.zeros(self.config.batchSize, self.recurrentSize,    device=self.device)
         previousLatentState     = torch.zeros(self.config.batchSize, self.latentSize,       device=self.device)
 
         recurrentStates, priorsLogits, posteriors, posteriorsLogits = [], [], [], []
-        for t in range(1, self.config.batchLength):
-            recurrentState              = self.recurrentModel(previousRecurrentState, previousLatentState, data.actions[:, t-1])
+        for t in range(self.config.batchLength):
+            recurrentState              = self.recurrentModel(previousRecurrentState, previousLatentState, data.actions[:, t])
             _, priorLogits              = self.priorNet(recurrentState)
             posterior, posteriorLogits  = self.posteriorNet(torch.cat((recurrentState, encodedObservations[:, t]), -1))
 
@@ -71,18 +71,18 @@ class Dreamer:
             previousRecurrentState = recurrentState
             previousLatentState    = posterior
 
-        recurrentStates             = torch.stack(recurrentStates,              dim=1) # (batchSize, batchLength-1, recurrentSize)
-        priorsLogits                = torch.stack(priorsLogits,                 dim=1) # (batchSize, batchLength-1, latentLength, latentClasses)
-        posteriors                  = torch.stack(posteriors,                   dim=1) # (batchSize, batchLength-1, latentLength*latentClasses)
-        posteriorsLogits            = torch.stack(posteriorsLogits,             dim=1) # (batchSize, batchLength-1, latentLength, latentClasses)
-        fullStates                  = torch.cat((recurrentStates, posteriors), dim=-1) # (batchSize, batchLength-1, recurrentSize + latentLength*latentClasses)
+        recurrentStates             = torch.stack(recurrentStates,              dim=1) # (batchSize, batchLength, recurrentSize)
+        priorsLogits                = torch.stack(priorsLogits,                 dim=1) # (batchSize, batchLength, latentLength, latentClasses)
+        posteriors                  = torch.stack(posteriors,                   dim=1) # (batchSize, batchLength, latentLength*latentClasses)
+        posteriorsLogits            = torch.stack(posteriorsLogits,             dim=1) # (batchSize, batchLength, latentLength, latentClasses)
+        fullStates                  = torch.cat((recurrentStates, posteriors), dim=-1) # (batchSize, batchLength, recurrentSize + latentLength*latentClasses)
 
-        reconstructionMeans        =  self.decoder(fullStates.view(-1, self.fullStateSize)).view(self.config.batchSize, self.config.batchLength-1, *self.observationShape)
+        reconstructionMeans        =  self.decoder(fullStates.view(-1, self.fullStateSize)).view(self.config.batchSize, self.config.batchLength, *self.observationShape)
         reconstructionDistribution =  Independent(Normal(reconstructionMeans, 1), len(self.observationShape))
-        reconstructionLoss         = -reconstructionDistribution.log_prob(data.observations[:, 1:]).mean()
+        reconstructionLoss         = -reconstructionDistribution.log_prob(data.observations).mean()
 
         rewardDistribution  =  self.rewardPredictor(fullStates)
-        rewardLoss          = -rewardDistribution.log_prob(data.rewards[:, :-1].squeeze(-1)).mean()
+        rewardLoss          = -rewardDistribution.log_prob(data.rewards).mean()
 
         priorDistribution       = Independent(OneHotCategoricalStraightThrough(logits=priorsLogits              ), 1)
         priorDistributionSG     = Independent(OneHotCategoricalStraightThrough(logits=priorsLogits.detach()     ), 1)
@@ -101,7 +101,7 @@ class Dreamer:
         
         if self.config.useContinuationPrediction:
             continueDistribution = self.continuePredictor(fullStates)
-            continueLoss         = nn.BCELoss(continueDistribution.probs, 1 - data.terminated[:, :-1])
+            continueLoss         = nn.BCELoss(continueDistribution.probs, 1 - data.terminated)
             worldModelLoss      += continueLoss.mean()
 
         self.worldModelOptimizer.zero_grad()
@@ -177,6 +177,8 @@ class Dreamer:
             action = torch.zeros(1, self.actionSize).to(self.device)
 
             observation = env.reset(seed= (seed + self.totalEpisodes if seed else None))
+            if not evaluation:
+                self.buffer.add(observation, np.zeros(self.actionSize, dtype=np.float32), 0.0, False, False, True)
             encodedObservation = self.encoder(torch.from_numpy(observation).float().unsqueeze(0).to(self.device))
 
             currentScore, stepCount, done, frames = 0, 0, False, []
@@ -190,7 +192,7 @@ class Dreamer:
                 nextObservation, reward, terminated, truncated = env.step(actionNumpy)
                 done = terminated or truncated
                 if not evaluation:
-                    self.buffer.add(observation, actionNumpy, reward, nextObservation, terminated, truncated)
+                    self.buffer.add(nextObservation, actionNumpy, reward, terminated, truncated, False)
 
                 if saveVideo and i == 0:
                     frame = env.render()
@@ -199,7 +201,6 @@ class Dreamer:
                     frames.append(np.pad(frame, ((0, targetHeight - frame.shape[0]), (0, targetWidth - frame.shape[1]), (0, 0)), mode='edge'))
 
                 encodedObservation = self.encoder(torch.from_numpy(nextObservation).float().unsqueeze(0).to(self.device))
-                observation = nextObservation
                 
                 currentScore += reward
                 stepCount += 1
