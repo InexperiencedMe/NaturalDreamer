@@ -50,6 +50,8 @@ class Dreamer:
 
 
     def worldModelTraining(self, data):
+        # Convention: r_hat(s_{t+1}) = reward of (s_t, a_t). Here fullStates[:, j] = s_{j+1} (built from a_j and o_{j+1}),
+        # so its reward/done targets are those of the transition (o_j, a_j), stored in buffer row j.
         encodedObservations = self.encoder(data.observations.view(-1, *self.observationShape)).view(self.config.batchSize, self.config.batchLength, -1)
         previousRecurrentState  = torch.zeros(self.config.batchSize, self.recurrentSize,    device=self.device)
         previousLatentState     = torch.zeros(self.config.batchSize, self.latentSize,       device=self.device)
@@ -79,7 +81,7 @@ class Dreamer:
         reconstructionLoss         = -reconstructionDistribution.log_prob(data.observations[:, 1:]).mean()
 
         rewardDistribution  =  self.rewardPredictor(fullStates)
-        rewardLoss          = -rewardDistribution.log_prob(data.rewards[:, 1:].squeeze(-1)).mean()
+        rewardLoss          = -rewardDistribution.log_prob(data.rewards[:, :-1].squeeze(-1)).mean()
 
         priorDistribution       = Independent(OneHotCategoricalStraightThrough(logits=priorsLogits              ), 1)
         priorDistributionSG     = Independent(OneHotCategoricalStraightThrough(logits=priorsLogits.detach()     ), 1)
@@ -98,7 +100,7 @@ class Dreamer:
         
         if self.config.useContinuationPrediction:
             continueDistribution = self.continuePredictor(fullStates)
-            continueLoss         = nn.BCELoss(continueDistribution.probs, 1 - data.dones[:, 1:])
+            continueLoss         = nn.BCELoss(continueDistribution.probs, 1 - data.dones[:, :-1])
             worldModelLoss      += continueLoss.mean()
 
         self.worldModelOptimizer.zero_grad()
@@ -116,8 +118,10 @@ class Dreamer:
 
 
     def behaviorTraining(self, fullState):
+        # Imagined trajectory s_0 (posterior start state), s_1, ..., s_H. Action a_k is sampled at s_k, and following the
+        # world-model convention the reward/continue heads evaluated at s_{k+1} predict the outcome of (s_k, a_k).
         recurrentState, latentState = torch.split(fullState, (self.recurrentSize, self.latentSize), -1)
-        fullStates, logprobs, entropies = [], [], []
+        fullStates, logprobs, entropies = [fullState], [], []
         for _ in range(self.config.imaginationHorizon):
             action, logprob, entropy = self.actor(fullState.detach(), training=True)
             recurrentState = self.recurrentModel(recurrentState, latentState, action)
@@ -127,14 +131,14 @@ class Dreamer:
             fullStates.append(fullState)
             logprobs.append(logprob)
             entropies.append(entropy)
-        fullStates  = torch.stack(fullStates,    dim=1) # (batchSize*batchLength, imaginationHorizon, recurrentSize + latentLength*latentClasses)
-        logprobs    = torch.stack(logprobs[1:],  dim=1) # (batchSize*batchLength, imaginationHorizon-1)
-        entropies   = torch.stack(entropies[1:], dim=1) # (batchSize*batchLength, imaginationHorizon-1)
-        
-        predictedRewards = self.rewardPredictor(fullStates[:, :-1]).mean
-        values           = self.critic(fullStates).mean
-        continues        = self.continuePredictor(fullStates).mean if self.config.useContinuationPrediction else torch.full_like(predictedRewards, self.config.discount)
-        lambdaValues     = computeLambdaValues(predictedRewards, values, continues, self.config.lambda_)
+        fullStates  = torch.stack(fullStates,   dim=1) # (batchSize*batchLength, imaginationHorizon+1, recurrentSize + latentLength*latentClasses)
+        logprobs    = torch.stack(logprobs,     dim=1) # (batchSize*batchLength, imaginationHorizon)
+        entropies   = torch.stack(entropies,    dim=1) # (batchSize*batchLength, imaginationHorizon)
+
+        predictedRewards = self.rewardPredictor(fullStates[:, 1:]).mean                                                    # r_hat(s_1..s_H)
+        values           = self.critic(fullStates).mean                                                                    # V(s_0..s_H)
+        continues        = self.continuePredictor(fullStates[:, 1:]).mean if self.config.useContinuationPrediction else torch.full_like(predictedRewards, self.config.discount)
+        lambdaValues     = computeLambdaValues(predictedRewards, values[:, 1:], continues, self.config.lambda_)           # targets for s_0..s_{H-1}
 
         _, inverseScale = self.valueMoments(lambdaValues)
         advantages      = (lambdaValues - values[:, :-1])/inverseScale
