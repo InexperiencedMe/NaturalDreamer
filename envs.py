@@ -25,9 +25,9 @@ class CleanGymWrapper(gym.Wrapper):
         super().__init__(env)
 
     def step(self, action):
+        # terminated: true end of the episode (no bootstrapping). truncated: time limit (bootstrap through it).
         obs, reward, terminated, truncated, info = self.env.step(action)
-        done = terminated or truncated
-        return obs, reward, done
+        return obs, reward, terminated, truncated
 
     def reset(self, seed=None):
         obs, info = self.env.reset(seed=seed)

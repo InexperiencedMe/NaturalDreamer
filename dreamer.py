@@ -51,7 +51,8 @@ class Dreamer:
 
     def worldModelTraining(self, data):
         # Convention: r_hat(s_{t+1}) = reward of (s_t, a_t). Here fullStates[:, j] = s_{j+1} (built from a_j and o_{j+1}),
-        # so its reward/done targets are those of the transition (o_j, a_j), stored in buffer row j.
+        # so its reward/terminated targets are those of the transition (o_j, a_j), stored in buffer row j.
+        # Only true termination stops continuation; time-limit truncation is not a terminal state.
         encodedObservations = self.encoder(data.observations.view(-1, *self.observationShape)).view(self.config.batchSize, self.config.batchLength, -1)
         previousRecurrentState  = torch.zeros(self.config.batchSize, self.recurrentSize,    device=self.device)
         previousLatentState     = torch.zeros(self.config.batchSize, self.latentSize,       device=self.device)
@@ -100,7 +101,7 @@ class Dreamer:
         
         if self.config.useContinuationPrediction:
             continueDistribution = self.continuePredictor(fullStates)
-            continueLoss         = nn.BCELoss(continueDistribution.probs, 1 - data.dones[:, :-1])
+            continueLoss         = nn.BCELoss(continueDistribution.probs, 1 - data.terminated[:, :-1])
             worldModelLoss      += continueLoss.mean()
 
         self.worldModelOptimizer.zero_grad()
@@ -186,9 +187,10 @@ class Dreamer:
                 action          = self.actor(torch.cat((recurrentState, latentState), -1))
                 actionNumpy     = action.cpu().numpy().reshape(-1)
 
-                nextObservation, reward, done = env.step(actionNumpy)
+                nextObservation, reward, terminated, truncated = env.step(actionNumpy)
+                done = terminated or truncated
                 if not evaluation:
-                    self.buffer.add(observation, actionNumpy, reward, nextObservation, done)
+                    self.buffer.add(observation, actionNumpy, reward, nextObservation, terminated, truncated)
 
                 if saveVideo and i == 0:
                     frame = env.render()
