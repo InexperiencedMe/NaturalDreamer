@@ -59,7 +59,12 @@ class Dreamer:
 
         recurrentStates, priorsLogits, posteriors, posteriorsLogits = [], [], [], []
         for t in range(self.config.batchLength):
-            recurrentState              = self.recurrentModel(previousRecurrentState, previousLatentState, data.actions[:, t])
+            # A sequence can span several episodes: at the first row of an episode, restart from the same zero state
+            # and zero action the agent uses after env.reset (the stored action of a first row is already zero).
+            keep                        = 1 - data.isFirst[:, t].unsqueeze(-1)
+            previousRecurrentState      = previousRecurrentState*keep
+            previousLatentState         = previousLatentState*keep
+            recurrentState              = self.recurrentModel(previousRecurrentState, previousLatentState, data.actions[:, t]*keep)
             _, priorLogits              = self.priorNet(recurrentState)
             posterior, posteriorLogits  = self.posteriorNet(torch.cat((recurrentState, encodedObservations[:, t]), -1))
 
