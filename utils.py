@@ -6,7 +6,6 @@ import random
 import yaml
 import os
 import attridict
-import gymnasium as gym
 import csv
 import pandas as pd
 import plotly.graph_objects as pgo
@@ -34,19 +33,6 @@ def loadConfig(config_path):
     with open(config_path) as f:
         config = yaml.load(f, Loader=yaml.FullLoader)
     return attridict(config)
-
-
-def getEnvProperties(env):
-    observationShape = env.observation_space.shape
-    if isinstance(env.action_space, gym.spaces.Discrete):
-        discreteActionBool = True
-        actionSize = env.action_space.n
-    elif isinstance(env.action_space, gym.spaces.Box):
-        discreteActionBool = False
-        actionSize = env.action_space.shape[0]
-    else:
-        raise Exception
-    return observationShape, discreteActionBool, actionSize
 
 
 def saveLossesToCSV(filename, metrics):
