@@ -24,7 +24,7 @@ dreamer:
     latentClasses: 16
     encodedObsSize: 1024
 
-    useContinuationPrediction: False
+    useContinuationPrediction: True
     actorLR: 0.00004
     criticLR: 0.0001
     worldModelLR: 0.0002

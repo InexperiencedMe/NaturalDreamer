@@ -106,8 +106,8 @@ class Dreamer:
         
         if self.config.useContinuationPrediction:
             continueDistribution = self.continuePredictor(fullStates)
-            continueLoss         = nn.BCELoss(continueDistribution.probs, 1 - data.terminated)
-            worldModelLoss      += continueLoss.mean()
+            continueLoss         = -continueDistribution.log_prob(1 - data.terminated).mean()
+            worldModelLoss      += continueLoss
 
         self.worldModelOptimizer.zero_grad()
         worldModelLoss.backward()
@@ -120,6 +120,8 @@ class Dreamer:
             "reconstructionLoss"    : reconstructionLoss.item(),
             "rewardPredictorLoss"   : rewardLoss.item(),
             "klLoss"                : klLoss.item() - klLossShiftForGraphing}
+        if self.config.useContinuationPrediction:
+            metrics["continueLoss"] = continueLoss.item()
         return fullStates.view(-1, self.fullStateSize).detach(), metrics
 
 
@@ -143,13 +145,21 @@ class Dreamer:
 
         predictedRewards = self.rewardPredictor(fullStates[:, 1:]).mean                                                    # r_hat(s_1..s_H)
         values           = self.critic(fullStates).mean                                                                    # V(s_0..s_H)
-        continues        = self.continuePredictor(fullStates[:, 1:]).mean if self.config.useContinuationPrediction else torch.full_like(predictedRewards, self.config.discount)
+        if self.config.useContinuationPrediction:
+            continueProbs = self.continuePredictor(fullStates).mean.detach()                                               # c_hat(s_0..s_H)
+            continues     = self.config.discount*continueProbs[:, 1:]
+            # Weight of s_k = probability that s_0..s_k are all non-terminal, so terminal start states and states imagined
+            # past a predicted termination do not train the actor and critic.
+            weights       = torch.cumprod(continueProbs[:, :-1], dim=1)                                                   # (N, H), for s_0..s_{H-1}
+        else:
+            continues     = torch.full_like(predictedRewards, self.config.discount)
+            weights       = torch.ones_like(predictedRewards)
         lambdaValues     = computeLambdaValues(predictedRewards, values[:, 1:], continues, self.config.lambda_)           # targets for s_0..s_{H-1}
 
         _, inverseScale = self.valueMoments(lambdaValues)
         advantages      = (lambdaValues - values[:, :-1])/inverseScale
 
-        actorLoss = -torch.mean(advantages.detach()*logprobs + self.config.entropyScale*entropies)
+        actorLoss = -torch.mean(weights*(advantages.detach()*logprobs + self.config.entropyScale*entropies))
 
         self.actorOptimizer.zero_grad()
         actorLoss.backward()
@@ -157,7 +167,7 @@ class Dreamer:
         self.actorOptimizer.step()
 
         valueDistributions  =  self.critic(fullStates[:, :-1].detach())
-        criticLoss          = -torch.mean(valueDistributions.log_prob(lambdaValues.detach()))
+        criticLoss          = -torch.mean(weights*valueDistributions.log_prob(lambdaValues.detach()))
 
         self.criticOptimizer.zero_grad()
         criticLoss.backward()
