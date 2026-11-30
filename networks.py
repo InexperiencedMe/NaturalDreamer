@@ -131,9 +131,15 @@ class Actor(nn.Module):
         self.register_buffer("actionScale", ((torch.tensor(actionHigh, device=device) - torch.tensor(actionLow, device=device)) / 2.0))
         self.register_buffer("actionBias", ((torch.tensor(actionHigh, device=device) + torch.tensor(actionLow, device=device)) / 2.0))
 
-    def forward(self, x, training=False):
+    def forward(self, x, training=False, deterministic=False):
+        # deterministic=True returns the mode of the squashed policy, tanh(mean) rescaled, for evaluation.
+        # The stochastic policy is used for data collection and training.
         logStdMin, logStdMax = -5, 2
         mean, logStd = self.network(x).chunk(2, dim=-1)
+        if deterministic:
+            assert not training, "deterministic actions have no log-prob/entropy"
+            return torch.tanh(mean)*self.actionScale + self.actionBias
+
         logStd = logStdMin + (logStdMax - logStdMin)/2*(torch.tanh(logStd) + 1) # (-1, 1) to (min, max)
         std = torch.exp(logStd)
 

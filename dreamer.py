@@ -201,7 +201,7 @@ class Dreamer:
                 recurrentState      = self.recurrentModel(recurrentState, latentState, action)
                 latentState, _      = self.posteriorNet(torch.cat((recurrentState, encodedObservation.view(1, -1)), -1))
 
-                action          = self.actor(torch.cat((recurrentState, latentState), -1))
+                action          = self.actor(torch.cat((recurrentState, latentState), -1), deterministic=evaluation)
                 actionNumpy     = action.cpu().numpy().reshape(-1)
 
                 nextObservation, reward, terminated, truncated = env.step(actionNumpy)
